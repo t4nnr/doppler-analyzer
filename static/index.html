@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Doppler Analyzer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Doppler Analyzer</h1>
+  <p class="sub">Measure an aircraft pass from its sound: closest-approach time, speed and distance, then match it to ADS-B flight data.</p>
+</header>
+
+<main>
+  <section class="card" id="input-card">
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="file">Upload file</button>
+      <button class="tab" data-tab="link">From a link</button>
+      <button class="tab" data-tab="mic">Live microphone</button>
+    </div>
+
+    <div class="tabpane" id="tab-file">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="audio/*,video/*">
+        <span>Drop an audio or video file here, or click to choose one.</span>
+      </label>
+    </div>
+
+    <div class="tabpane hidden" id="tab-link">
+      <div class="row">
+        <input type="url" id="url" placeholder="https://… (YouTube, Vimeo, X, Reddit, SoundCloud, Dropbox, direct file links…)">
+        <button id="fetch" class="primary">Get audio</button>
+      </div>
+      <p class="note">Only the audio track is downloaded, using yt-dlp. Make sure you have the right to download the content and that it's allowed by the site's terms.</p>
+    </div>
+
+    <div class="tabpane hidden" id="tab-mic">
+      <div class="row">
+        <button id="mic-start" class="primary">Start recording</button>
+        <button id="mic-stop" disabled>Stop and analyze</button>
+        <span id="mic-status" class="muted"></span>
+      </div>
+      <canvas id="live" height="180"></canvas>
+      <p class="note">Start recording a little before the aircraft is overhead and stop after it has passed. The start time and (if you allow it) your location are saved for ADS-B matching.</p>
+    </div>
+
+    <details class="settings">
+      <summary>Analysis settings</summary>
+      <div class="grid">
+        <label>Lowest tone (Hz)<input type="number" id="fmin" value="60" min="10" step="10"></label>
+        <label>Highest tone (Hz)<input type="number" id="fmax" value="4000" min="200" step="100"></label>
+        <label>Air temperature (°C)<input type="number" id="temp" placeholder="20" step="1"></label>
+        <label>Max tone slope (Hz/s)<input type="number" id="slope" value="600" min="50" step="50"></label>
+        <label class="check"><input type="checkbox" id="steady" checked> Ignore steady tones (hum, whine)</label>
+      </div>
+    </details>
+    <div id="busy" class="busy hidden"><span class="spinner"></span><span id="busy-text">Working…</span></div>
+    <div id="error" class="error hidden"></div>
+  </section>
+
+  <section class="card hidden" id="result-card">
+    <div class="titlebar">
+      <h2 id="rec-title">Recording</h2>
+      <div class="controls">
+        <span id="track-chips"></span>
+        <button id="zoom-tone">Zoom to tone</button>
+        <button id="zoom-full">Full view</button>
+        <label class="check"><input type="checkbox" id="pick"> Click to pick a tone line</label>
+      </div>
+    </div>
+    <div class="spec-wrap">
+      <canvas id="spec"></canvas>
+      <div id="hover" class="hover hidden"></div>
+    </div>
+    <canvas id="loud" height="70"></canvas>
+    <audio id="player" controls preload="auto"></audio>
+    <p class="legend">
+      <span><span class="sw sw-track"></span>measured tone</span>
+      <span><span class="sw sw-fit"></span>fitted Doppler curve</span>
+      <span><span class="sw sw-cpa"></span>closest approach</span>
+      <span><span class="sw sw-adsb"></span>ADS-B prediction</span>
+    </p>
+  </section>
+
+  <section class="card hidden" id="numbers-card">
+    <h2>Pass estimate</h2>
+    <p id="summary" class="summary"></p>
+    <div class="units">
+      Speed in <select id="u-speed"><option value="kt">knots</option><option value="kmh">km/h</option><option value="mph">mph</option><option value="ms">m/s</option></select>
+      Distance in <select id="u-dist"><option value="m">metres</option><option value="ft">feet</option></select>
+    </div>
+    <div class="stats" id="stats"></div>
+    <p class="note">These assume a straight, level pass at constant speed and still air. Wind shifts the speed estimate by roughly the wind component along the flight path. Turning, climbing or accelerating aircraft fit less well.</p>
+  </section>
+
+  <section class="card hidden" id="adsb-card">
+    <h2>Match with ADS-B flight data</h2>
+    <div class="grid">
+      <label>Recording start time
+        <input type="datetime-local" id="start" step="0.1">
+        <small id="start-hint" class="muted"></small>
+      </label>
+      <label>Time zone of that time
+        <select id="tz"><option value="local">This computer's time zone</option><option value="utc">UTC</option></select>
+      </label>
+      <label>Your latitude<input type="number" id="lat" step="0.00001" placeholder="47.45"></label>
+      <label>Your longitude<input type="number" id="lon" step="0.00001" placeholder="8.56"></label>
+      <label>Your elevation (m above sea level)<input type="number" id="elev" step="1" value="0"></label>
+      <label>&nbsp;<button id="geo">Use my location</button></label>
+      <label>Data source
+        <select id="src">
+          <option value="opensky">OpenSky Network</option>
+          <option value="adsblol">adsb.lol (live, last few minutes only)</option>
+          <option value="file">Import a track file (CSV/JSON)</option>
+        </select>
+      </label>
+      <label>Search radius (km)<input type="number" id="radius" value="25" min="2" max="100"></label>
+      <label>Allow clock error up to (s)<input type="number" id="offset" value="30" min="0" max="300"></label>
+      <label class="hidden" id="file-wrap">Track file<input type="file" id="adsb-file" accept=".csv,.json,.txt"></label>
+    </div>
+    <p class="note" id="src-note"></p>
+    <div class="row"><button id="match" class="primary">Find the aircraft</button></div>
+    <div id="adsb-busy" class="busy hidden"><span class="spinner"></span><span>Looking up flights…</span></div>
+    <div id="adsb-error" class="error hidden"></div>
+    <div id="adsb-results"></div>
+  </section>
+</main>
+
+<footer>
+  Doppler Analyzer · flight data from <a href="https://opensky-network.org" target="_blank" rel="noopener">OpenSky Network</a> or <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> when used
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
