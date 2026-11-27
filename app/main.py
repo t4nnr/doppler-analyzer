@@ -204,7 +204,7 @@ def config():
 def adsb_match(job_id: str = Form(...), track_index: int = Form(0), lat: float = Form(...), lon: float = Form(...),
                alt_m: float = Form(0.0), start_time: str = Form(...), source: str = Form("opensky"),
                radius_km: float = Form(25), max_offset_s: float = Form(30), alt_unit: str = Form(""),
-               file: UploadFile | None = File(None)):
+               live_rows: str = Form(""), file: UploadFile | None = File(None)):
     job = _job(job_id)
     res = job["result"]
     if not res or not res["tracks"]:
@@ -223,10 +223,15 @@ def adsb_match(job_id: str = Form(...), track_index: int = Form(0), lat: float =
             if file is None:
                 raise HTTPException(400, "Choose an ADS-B track file to import.")
             tracks = adsb.load_tracks_file(file.filename or "file", file.file.read(), alt_unit or None)
-        elif source == "adsblol":
+        elif live_rows:
+            # position reports the page collected from adsb.fi / adsb.lol while the mic was recording
+            tracks = adsb.load_tracks_file("live recording", live_rows.encode())
+            for tk in tracks:
+                tk.info["source"] = "recorded live"
+        elif source in adsb.LIVE_SOURCES:
             if abs(time.time() - t_mid) > 600:
-                raise HTTPException(400, "adsb.lol only has live data. Use it within a few minutes of recording, or import a track file.")
-            tracks = adsb.adsblol_tracks(lat, lon, radius_km)
+                raise HTTPException(400, f"{adsb.LIVE_SOURCES[source][0]} only has live data. Use it within a few minutes of recording, or import a track file.")
+            tracks = adsb.live_tracks(source, lat, lon, radius_km)
         else:
             tracks = adsb.opensky_tracks(lat, lon, t_mid, radius_km)
     except HTTPException:
@@ -239,6 +244,17 @@ def adsb_match(job_id: str = Form(...), track_index: int = Form(0), lat: float =
         raise HTTPException(502, f"Could not get ADS-B data: {e}")
     cands = adsb.match(tracks, lat, lon, alt_m, t0, tk["t"], tk["f"], res["speed_of_sound"], fit, max_offset_s)
     return {"n_aircraft": len(tracks), "candidates": cands[:15], "cpa_unix_estimate": t_mid}
+
+
+@app.get("/api/adsb/snapshot")
+def adsb_snapshot(lat: float, lon: float, source: str = "adsbfi", radius_km: float = 25):
+    """Live aircraft near a point. The page calls this every few seconds while the mic records."""
+    if source not in adsb.LIVE_SOURCES:
+        raise HTTPException(400, "Unknown live source.")
+    try:
+        return {"rows": adsb.live_snapshot(source, lat, lon, radius_km)}
+    except Exception as e:
+        raise HTTPException(502, f"Could not reach {adsb.LIVE_SOURCES[source][0]}: {e}")
 
 
 app.mount("/", StaticFiles(directory=ROOT / "static", html=True), name="static")

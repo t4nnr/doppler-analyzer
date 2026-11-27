@@ -87,6 +87,7 @@ $("mic-start").addEventListener("click", async () => {
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     mic = { stream, ctx, an, rec, chunks, start: null, raf: 0 };
     rec.onstart = () => { mic.start = Date.now(); };
+    mic.rows = []; mic.poll = setInterval(pollLive, 5000); setTimeout(pollLive, 1500);
     rec.start(1000);
     navigator.geolocation?.getCurrentPosition((p) => setLocation(p.coords), () => {}, { enableHighAccuracy: true, timeout: 15000 });
     $("mic-start").disabled = true; $("mic-stop").disabled = false;
@@ -96,17 +97,30 @@ $("mic-start").addEventListener("click", async () => {
 $("mic-stop").addEventListener("click", () => {
   if (!mic) return;
   const m = mic; mic = null;
-  cancelAnimationFrame(m.raf);
+  cancelAnimationFrame(m.raf); clearInterval(m.poll);
+  pollLive(m);
   m.rec.onstop = () => {
     m.stream.getTracks().forEach((t) => t.stop()); m.ctx.close();
     const blob = new Blob(m.chunks, { type: m.rec.mimeType || "audio/webm" });
     const ext = (m.rec.mimeType || "").includes("mp4") ? "m4a" : (m.rec.mimeType || "").includes("ogg") ? "ogg" : "webm";
     const file = new File([blob], `microphone.${ext}`, { type: blob.type });
+    S.pendingRows = m.rows;
     uploadFile(file, { source: "mic", start_time_unix: m.start / 1000 });
   };
   m.rec.stop();
   $("mic-start").disabled = false; $("mic-stop").disabled = true; $("mic-status").textContent = "";
 });
+const LIVE = ["adsbfi", "adsblol"];
+async function pollLive(m = mic) {
+  // Collect real positions of nearby aircraft while recording, so matching uses actual tracks.
+  if (!m) return;
+  const lat = num("lat"), lon = num("lon"), src = LIVE.includes($("src").value) ? $("src").value : "adsbfi";
+  if (lat == null || lon == null) return;
+  try {
+    const j = await api(`/api/adsb/snapshot?source=${src}&lat=${lat}&lon=${lon}&radius_km=${num("radius") ?? 25}`);
+    m.rows.push(...j.rows); m.liveErr = null;
+  } catch (e) { m.liveErr = e.message; }
+}
 function drawLive() {
   if (!mic) return;
   const c = $("live"), g = c.getContext("2d");
@@ -121,7 +135,11 @@ function drawLive() {
     const v = Math.max(0, Math.min(1, (bins[b] + 110) / 80));
     g.fillStyle = cmapCss(v); g.fillRect(c.width - 2, y, 2, 1);
   }
-  if (mic.start) $("mic-status").textContent = `Recording ${((Date.now() - mic.start) / 1000).toFixed(0)} s`;
+  if (mic.start) {
+    const n = new Set(mic.rows.map((r) => r.hex)).size;
+    $("mic-status").textContent = `Recording ${((Date.now() - mic.start) / 1000).toFixed(0)} s · ` +
+      (mic.liveErr ? `ADS-B: ${mic.liveErr}` : num("lat") == null ? "waiting for your location for ADS-B" : `${n} aircraft seen nearby`);
+  }
   mic.raf = requestAnimationFrame(drawLive);
 }
 
@@ -138,7 +156,10 @@ const cmapCss = (v) => { const i = Math.round(v * 255) * 3; return `rgb(${LUT[i]
 function setResult(res, keepView = false) {
   const first = res.job_id !== S.jobId;
   S.res = res; S.jobId = res.job_id; S.sel = res.best ?? 0;
-  if (first) { S.adsb = null; S.adsbSel = null; $("adsb-results").innerHTML = ""; }
+  if (first) {
+    S.adsb = null; S.adsbSel = null; $("adsb-results").innerHTML = "";
+    S.liveRows = S.pendingRows?.length ? S.pendingRows : null; S.pendingRows = null;
+  }
   const sp = res.spectrogram;
   const raw = Uint8Array.from(atob(sp.data), (c) => c.charCodeAt(0));
   const off = document.createElement("canvas"); off.width = sp.width; off.height = sp.height;
@@ -156,7 +177,7 @@ function setResult(res, keepView = false) {
   $("rec-title").title = m.webpage_url || m.name || "";
   if (first) {
     $("player").src = `/api/audio/${res.job_id}`;
-    prefillAdsb(m);
+    prefillAdsb(m); srcNote();
   }
   renderChips(); renderStats(); draw();
 }
@@ -350,12 +371,14 @@ $("tz").addEventListener("change", () => S.res && renderStats());
 $("geo").addEventListener("click", () => navigator.geolocation?.getCurrentPosition((p) => setLocation(p.coords), (e) => alertAdsb("Location not available: " + e.message), { enableHighAccuracy: true, timeout: 15000 }));
 function srcNote() {
   const s = $("src").value;
+  if (LIVE.includes(s) && S.liveRows) { show($("file-wrap"), false); $("src-note").textContent = `Using ${S.liveRows.length} position reports for ${new Set(S.liveRows.map((r) => r.hex)).size} aircraft recorded during your microphone recording.`; return; }
   show($("file-wrap"), s === "file");
   $("src-note").textContent = {
     opensky: S.config.opensky_account
       ? "Using your OpenSky account. History reaches back about an hour on a free account; older data needs a track file."
       : "No OpenSky account is set on the server, so only the last few seconds of live data are available. Set OPENSKY_CLIENT_ID and OPENSKY_CLIENT_SECRET for about an hour of history, or import a track file.",
-    adsblol: "Free live data with aircraft type and registration. Only useful within a few minutes of the recording.",
+    adsbfi: "Free live data with aircraft type and registration. With the live microphone, aircraft positions are recorded during the recording, so the real flight paths are used. For uploads it only works within a few minutes of the pass; for older recordings use a track file.",
+    adsblol: "Free live data with aircraft type and registration. With the live microphone, aircraft positions are recorded during the recording, so the real flight paths are used. For uploads it only works within a few minutes of the pass; for older recordings use a track file.",
     file: "CSV or JSON with time, icao24/hex, lat, lon and altitude. Works with OpenSky track exports, ADS-B Exchange / readsb trace files, and your own receiver's logs.",
   }[s];
 }
@@ -371,6 +394,7 @@ $("match").addEventListener("click", async () => {
   Object.entries({ job_id: S.jobId, track_index: S.sel, lat, lon, alt_m: num("elev") ?? 0, start_time: new Date(st * 1000).toISOString(),
                    source: $("src").value, radius_km: num("radius") ?? 25, max_offset_s: num("offset") ?? 30 }).forEach(([k, v]) => fd.append(k, v));
   if ($("src").value === "file") { const f = $("adsb-file").files[0]; if (!f) return alertAdsb("Choose a track file."); fd.append("file", f); }
+  else if (LIVE.includes($("src").value) && S.liveRows) fd.append("live_rows", JSON.stringify(S.liveRows));
   show($("adsb-busy"));
   try { S.adsb = await api("/api/adsb/match", { method: "POST", body: fd }); S.adsb.track = S.sel; S.adsbSel = S.adsb.candidates[0] || null; renderAdsb(); draw(); }
   catch (e) { alertAdsb(e.message); } finally { show($("adsb-busy"), false); }

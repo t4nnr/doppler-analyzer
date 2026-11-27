@@ -42,7 +42,7 @@
         <span id="mic-status" class="muted"></span>
       </div>
       <canvas id="live" height="180"></canvas>
-      <p class="note">Start recording a little before the aircraft is overhead and stop after it has passed. The start time and (if you allow it) your location are saved for ADS-B matching.</p>
+      <p class="note">Start recording a little before the aircraft is overhead and stop after it has passed. The start time and (if you allow it) your location are saved, and nearby aircraft positions are recorded from the live ADS-B source chosen below while you record.</p>
     </div>
 
     <details class="settings">
@@ -110,8 +110,9 @@
       <label>&nbsp;<button id="geo">Use my location</button></label>
       <label>Data source
         <select id="src">
+          <option value="adsbfi">adsb.fi (live)</option>
+          <option value="adsblol">adsb.lol (live)</option>
           <option value="opensky">OpenSky Network</option>
-          <option value="adsblol">adsb.lol (live, last few minutes only)</option>
           <option value="file">Import a track file (CSV/JSON)</option>
         </select>
       </label>
@@ -128,7 +129,7 @@
 </main>
 
 <footer>
-  Doppler Analyzer · flight data from <a href="https://opensky-network.org" target="_blank" rel="noopener">OpenSky Network</a> or <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> when used
+  Doppler Analyzer · flight data from <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>, <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> or <a href="https://opensky-network.org" target="_blank" rel="noopener">OpenSky Network</a> when used
 </footer>
 <script src="app.js"></script>
 </body>

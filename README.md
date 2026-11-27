@@ -50,7 +50,7 @@ The Docker image is self-contained: copy the folder to any VPS with Docker and r
 ## ADS-B data sources
 
 - **OpenSky Network**: positions near you at the closest-approach time, plus each aircraft's track where OpenSky has one. Anonymous use only covers "now". A free account covers about the last hour. Older data needs OpenSky's research access or a track file.
-- **adsb.lol**: free live data that includes aircraft type and registration. Only useful within a few minutes of recording, so it suits the live microphone.
+- **adsb.fi** (default) and **adsb.lol**: free live data that includes aircraft type and registration. While the live microphone is recording, the page asks for nearby aircraft every 5 seconds, so matching uses their real flight paths. For uploaded files, these sources only work within a few minutes of the pass. Neither one has a history API.
 - **Track file import** (CSV or JSON), for recordings of any age:
   - CSV with columns for time (unix seconds or ISO), `icao24`/`hex`, `lat`, `lon`, and altitude (`geoaltitude` in metres, or `alt_geom`/`alt_baro`/`altitude` in feet). `callsign`, `type` and `registration` are optional.
   - OpenSky `/tracks` JSON (`{"icao24", "path": [[time, lat, lon, alt_m, ...]]}`)

@@ -77,3 +77,15 @@ def test_track_file_formats():
     trace = json.dumps({"icao": "aaa111", "timestamp": 1790000000, "t": "A320", "trace": [[0, 47, 8, 3000, 200], [5, 47, 8.01, "ground", 0], [10, 47, 8.02, 3100, 200]]}).encode()
     tr = adsb.load_tracks_file("trace.json", trace)[0]
     assert len(tr.t) == 2 and tr.info["type"] == "A320" and tr.alt[0] == pytest.approx(914.4)
+
+
+def test_live_rows_from_browser_load_as_tracks():
+    rows = [{"time": 1790000000 + 5 * i, "hex": "4b1814", "flight": "SWR95K", "lat": 47.0 + 0.001 * i, "lon": 8.0,
+             "alt_geom": 2000, "gs": 150, "track": 0, "rate": 0, "t": "BCS3", "r": "HB-JCA", "desc": None, "source": "adsb.fi"}
+            for i in range(4)]
+    rows.append({"time": 1790000000, "hex": "abc", "flight": "", "lat": 47, "lon": 8, "alt_geom": "ground"})
+    tks = adsb.load_tracks_file("live", json.dumps(rows).encode())
+    assert len(tks) == 1
+    tk = tks[0]
+    assert tk.callsign == "SWR95K" and tk.info["type"] == "BCS3" and len(tk.t) == 4
+    assert tk.alt[0] == pytest.approx(2000 * 0.3048)

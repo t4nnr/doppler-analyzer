@@ -94,6 +94,7 @@ _COLS = {
     "alt_ft": ["alt_geom", "alt_baro", "altitude_ft", "alt_ft", "altitude", "alt"],
     "type": ["type", "t", "aircraft_type", "typecode"],
     "reg": ["r", "registration", "reg"],
+    "desc": ["desc", "description"],
 }
 
 
@@ -141,6 +142,8 @@ def load_tracks_file(name: str, content: bytes, alt_unit: str | None = None) -> 
                     tk.info["type"] = _pick(row, "type")
                 if _pick(row, "reg"):
                     tk.info["registration"] = _pick(row, "reg")
+                if _pick(row, "desc"):
+                    tk.info["description"] = _pick(row, "desc")
             except (ValueError, TypeError):
                 continue
 
@@ -250,24 +253,44 @@ def opensky_tracks(lat: float, lon: float, t_unix: float, radius_km: float = 25)
         return out
 
 
-def adsblol_tracks(lat: float, lon: float, radius_km: float = 25) -> list[Track]:
-    """Aircraft near the observer right now from the free adsb.lol API (no history)."""
-    nm = max(1, int(radius_km / 1.852))
-    r = httpx.get(f"https://api.adsb.lol/v2/point/{lat:.5f}/{lon:.5f}/{nm}", timeout=20)
+LIVE_SOURCES = {
+    # Both serve readsb-format JSON for aircraft within N nautical miles of a point. Live data only.
+    "adsbfi": ("adsb.fi", "https://opendata.adsb.fi/api/v3/lat/{lat:.5f}/lon/{lon:.5f}/dist/{nm}"),
+    "adsblol": ("adsb.lol", "https://api.adsb.lol/v2/point/{lat:.5f}/{lon:.5f}/{nm}"),
+}
+
+
+def live_snapshot(source: str, lat: float, lon: float, radius_km: float = 25) -> list[dict]:
+    """Current aircraft near a point, as flat rows (time, hex, flight, lat, lon, alt_geom ft, gs, track...)."""
+    name, url = LIVE_SOURCES[source]
+    nm = int(min(250, max(1, radius_km / 1.852)))
+    r = httpx.get(url.format(lat=lat, lon=lon, nm=nm), timeout=20, headers={"User-Agent": "doppler-analyzer"})
     r.raise_for_status()
     j = r.json()
-    now = j.get("now", time.time() * 1000) / 1000
-    out = []
-    for a in j.get("ac", []):
-        alt_ft = a.get("alt_geom", a.get("alt_baro"))
-        if alt_ft in (None, "ground") or a.get("lat") is None:
+    now = float(j.get("now", time.time() * 1000))
+    now = now / 1000 if now > 1e11 else now
+    rows = []
+    for a in j.get("ac") or j.get("aircraft") or []:
+        alt = a.get("alt_geom", a.get("alt_baro"))
+        if alt in (None, "ground") or a.get("lat") is None:
             continue
-        tk = Track(icao24=a.get("hex", "?"), callsign=(a.get("flight") or "").strip(),
-                   info={"source": "adsb.lol", "type": a.get("t"), "registration": a.get("r"), "description": a.get("desc")})
-        t_pos = now - float(a.get("seen_pos", 0))
-        vr = a.get("geom_rate", a.get("baro_rate"))
-        _dead_reckon(tk, t_pos, a["lat"], a["lon"], float(alt_ft) * FT, (a.get("gs") or 0) * KT, a.get("track"),
-                     (vr or 0) * FT / 60)
+        rows.append({
+            "time": round(now - float(a.get("seen_pos", 0) or 0), 2), "hex": a.get("hex", "?"),
+            "flight": (a.get("flight") or "").strip(), "lat": a["lat"], "lon": a["lon"], "alt_geom": alt,
+            "gs": a.get("gs"), "track": a.get("track"), "rate": a.get("geom_rate", a.get("baro_rate")),
+            "t": a.get("t"), "r": a.get("r"), "desc": a.get("desc"), "source": name,
+        })
+    return rows
+
+
+def live_tracks(source: str, lat: float, lon: float, radius_km: float = 25) -> list[Track]:
+    """Aircraft near the observer right now, each turned into a straight-line track from its last report."""
+    out = []
+    for a in live_snapshot(source, lat, lon, radius_km):
+        tk = Track(icao24=a["hex"], callsign=a["flight"],
+                   info={"source": a["source"], "type": a["t"], "registration": a["r"], "description": a["desc"]})
+        _dead_reckon(tk, a["time"], a["lat"], a["lon"], float(a["alt_geom"]) * FT, (a["gs"] or 0) * KT,
+                     a["track"], (a["rate"] or 0) * FT / 60)
         out.append(tk.sorted())
     return out
 
